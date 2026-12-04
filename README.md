@@ -16,7 +16,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 | 0.8.4 / versionCode 19 |
+| 版本 | 0.8.5 / versionCode 20 |
 | 应用 ID | `io.github.yudigaga.lightfreeze` |
 | Android | 13+，target SDK 36 |
 | 系统增强 | libxposed API 102，作用域 `system` |

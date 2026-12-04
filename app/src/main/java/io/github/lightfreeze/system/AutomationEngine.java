@@ -159,21 +159,35 @@ final class AutomationEngine {
         Receipt receipt = receipts.get(t);
         if (receipt != null && receipt.requestId.equals(id)) throw new IllegalStateException("request already completed");
         Session prior = sessions.get(t);
+        boolean replacingPreviousBoot = false;
         if (prior != null && prior.phase != Phase.ACTIVE) {
             if (prior.phase == Phase.ENABLING && prior.requestId.equals(id) && prior.uid == uid && prior.digest.equals(digest)
                     && prior.temporary == temporary && prior.launchExpected == launchExpected
                     && prior.sourceTab.equals(sourceTab) && !prior.cancelled) return prior.lease;
-            throw new IllegalStateException("manual lease is unresolved; verify the previous backend first");
+            if (prior.phase != Phase.UNRESOLVED || !prior.previousBoot)
+                throw new IllegalStateException("上次操作仍在执行或结果待核对。若操作已结束，请完整重启手机后重试。");
+            if (prior.requestId.equals(id)) throw new IllegalStateException("旧操作请求已过期，请重新操作。");
+            if (prior.uid != uid || !prior.digest.equals(digest))
+                throw new IllegalStateException("应用安装身份与旧操作不一致，请核对恢复清单。");
+            replacingPreviousBoot = true;
         }
         if (temporary && (!policy.managed.contains(t.packageName) || policy.modeFor(t.packageName) == 0))
             throw new IllegalStateException("target has no active automatic rule");
         if (original != 0 && original != 1) throw new IllegalArgumentException("original setting must be DEFAULT or ENABLED");
+        if (replacingPreviousBoot) {
+            Observation actual = host.observe(prior);
+            if (!actual.identityMatches || actual.setting < 0 || actual.setting > 4)
+                throw new IllegalStateException("无法确认旧操作对应的应用身份或启用状态，已保留记录。");
+            // Retire the old request in the same snapshot as the replacement lease.
+            complete(prior);
+        }
         clearTimer(t);
         Session s = new Session(); s.target = t; s.requestId = id; s.uid = uid; s.digest = digest;
         s.sourceTab = sourceTab;
         s.original = original; s.lease = ++revision; s.generation = revision;
         s.phase = Phase.ENABLING; s.temporary = temporary; s.launchExpected = launchExpected; sessions.put(t, s);
         persist();
+        if (replacingPreviousBoot) diagnose(s, "lease_reconciled previousBoot=true");
         diagnose(s, "lease_begin temporary=" + temporary + " mode=" + policy.modeFor(t.packageName));
         return s.lease;
     }

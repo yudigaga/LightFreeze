@@ -95,8 +95,9 @@ public class AutomationEngineTest {
         long lease = e.acquire(TARGET, "r2", 10001, "digest", 0, false);
         e.finish(TARGET, "r2", lease, false, true, 0); f.tick(999999);
         assertEquals(0, f.writes);
-        try { e.acquire(TARGET, "r3", 10001, "digest", 0, false); fail(); }
-        catch (IllegalStateException expected) { assertTrue(expected.getMessage().contains("lease")); }
+        assertThrows(IllegalStateException.class, () -> e.acquire(TARGET, "r3", 10001, "digest", 0, false));
+        assertEquals(lease, e.sessions.get(TARGET).lease);
+        assertEquals(AutomationEngine.Phase.UNRESOLVED, e.sessions.get(TARGET).phase);
     }
     @Test public void staleTimerCannotFreezeAfterManualLease() throws Exception {
         Fake f = new Fake(); AutomationEngine e = active(f, 1);
@@ -152,7 +153,7 @@ public class AutomationEngineTest {
         assertThrows(IllegalStateException.class, e::prepareSelfFreeze);
         assertEquals(1, e.sessions.size()); assertEquals(0, f.writes);
     }
-    @Test public void coldBootAllowsSelfFreezeWhileKeepingUnresolvedTargetExcluded() throws Exception {
+    @Test public void coldBootAllowsSelfFreezeEvenWhenTargetReadbackCannotBeConfirmed() throws Exception {
         Fake f = new Fake(); AutomationEngine previous = active(f, 4);
         previous.acquire(TARGET, "interrupted", 10001, "digest", 0, false);
         var saved = SystemStateStore.snapshot(previous);
@@ -161,12 +162,16 @@ public class AutomationEngineTest {
         AutomationEngine restarted = new AutomationEngine(f);
         SystemStateStore.restore(restarted, saved, 0);
         assertThrows(IllegalStateException.class, restarted::prepareSelfFreeze);
+        assertThrows(IllegalStateException.class, () -> restarted.acquire(TARGET, "new", 10001, "digest", 0, false));
 
         AutomationEngine cold = new AutomationEngine(f);
         SystemStateStore.restore(cold, saved, 0, true);
         cold.prepareSelfFreeze();
         assertEquals(AutomationEngine.Phase.UNRESOLVED, cold.sessions.get(TARGET).phase);
+        assertThrows(IllegalStateException.class, () -> cold.acquire(TARGET, "new", 10002, "reinstalled", 0, false));
+        f.setting = -1;
         assertThrows(IllegalStateException.class, () -> cold.acquire(TARGET, "new", 10001, "digest", 0, false));
+        assertEquals("interrupted", cold.sessions.get(TARGET).requestId);
         assertEquals(0, f.writes);
 
         AutomationEngine second = new AutomationEngine(f);
@@ -177,6 +182,26 @@ public class AutomationEngineTest {
         var other = new AutomationEngine.Target("example.other", 0);
         second.acquire(other, "running", 10002, "digest2", 0, false);
         assertThrows(IllegalStateException.class, second::prepareSelfFreeze);
+    }
+
+    @Test public void newRequestReplacesReadbackVerifiedPreviousBootLease() throws Exception {
+        Fake f = new Fake(); AutomationEngine previous = new AutomationEngine(f);
+        long interrupted = previous.acquire(TARGET, "interrupted", 10001, "digest", 0, false);
+        previous.finish(TARGET, "interrupted", interrupted, false, true, 3);
+        previous.ownedFreezes.put(TARGET, new AutomationEngine.OwnedFreeze(10001, "digest", 0, true));
+        AutomationEngine cold = new AutomationEngine(f);
+        SystemStateStore.restore(cold, SystemStateStore.snapshot(previous), 0, true);
+
+        assertThrows(IllegalStateException.class, () -> cold.acquire(TARGET, "interrupted", 10001, "digest", 0, false));
+        int saves = f.saves;
+        long replacement = cold.acquire(TARGET, "retry", 10001, "digest", 0, false);
+        assertTrue(replacement > interrupted);
+        assertEquals(saves + 1, f.saves);
+        assertEquals(Integer.valueOf(0), cold.ownedBaseline(TARGET, 10001, "digest"));
+        assertEquals(0, f.writes);
+        cold.finish(TARGET, "interrupted", interrupted, false, true, 3);
+        assertEquals(replacement, cold.sessions.get(TARGET).lease);
+        assertEquals(AutomationEngine.Phase.ENABLING, cold.sessions.get(TARGET).phase);
     }
 
     @Test public void reopeningWhileSnapshotIsWrittenPreventsFreeze() throws Exception {
