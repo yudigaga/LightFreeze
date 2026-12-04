@@ -21,6 +21,17 @@ import io.github.yudigaga.lightfreeze.core.HighRiskPolicy;
 final class FrameworkAccess {
     static final String APP = "io.github.yudigaga.lightfreeze";
     static final String PERMISSION = APP + ".permission.CONTROL";
+
+    static int systemServerStartCount(ClassLoader loader) {
+        try {
+            Class<?> properties = Class.forName("android.os.SystemProperties", false, loader);
+            return (int) exact(properties, "getInt", String.class, int.class)
+                    .invoke(null, "sys.system_server.start_count", -1);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
     private final Context context;
     private final Object pm, wm, globalLock, root;
     private final Method getPackage, getEnabled, setEnabled, getHidden, getSuspended;

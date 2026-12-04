@@ -32,7 +32,7 @@ final class SystemStateStore {
         }
         file = new AtomicFile(state);
     }
-    void load(AutomationEngine engine, long now) throws Exception {
+    void load(AutomationEngine engine, long now, boolean coldBoot) throws Exception {
         byte[] bytes;
         try (InputStream input = file.openRead(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096]; int n;
@@ -42,9 +42,12 @@ final class SystemStateStore {
             }
             bytes = output.toByteArray();
         } catch (FileNotFoundException e) { return; }
-        restore(engine, new JSONObject(new String(bytes, StandardCharsets.UTF_8)), now);
+        restore(engine, new JSONObject(new String(bytes, StandardCharsets.UTF_8)), now, coldBoot);
     }
     static void restore(AutomationEngine engine, JSONObject root, long now) throws Exception {
+        restore(engine, root, now, false);
+    }
+    static void restore(AutomationEngine engine, JSONObject root, long now, boolean coldBoot) throws Exception {
         if (root.getInt("schema") != 1) throw new IOException("unsupported system snapshot schema");
         engine.policy = parsePolicy(root.getJSONObject("config"));
         engine.revision = root.getLong("revision");
@@ -79,6 +82,8 @@ final class SystemStateStore {
         if (array.length() > 500) throw new IOException("too many system sessions");
         for (int i = 0; i < array.length(); i++) {
             AutomationEngine.Session s = parseSession(array.getJSONObject(i), now);
+            // A cold boot ends old writers, but cannot establish the affected app's outcome.
+            if (coldBoot && s.phase == AutomationEngine.Phase.UNRESOLVED) s.previousBoot = true;
             if (!engine.policy.managed().contains(s.target.packageName())
                     || engine.policy.modeFor(s.target.packageName()) == 0 || s.cancelled
                     || (s.uid % 100000 < 10000
@@ -186,7 +191,7 @@ final class SystemStateStore {
                 .put("requestId", s.requestId).put("lease", s.lease).put("generation", s.generation)
                 .put("phase", s.phase.name()).put("temporary", s.temporary).put("cancelled", s.cancelled)
                 .put("launchExpected", s.launchExpected).put("sourceTab", s.sourceTab).put("firstVisible", s.firstVisible)
-                .put("followed", s.followed);
+                .put("followed", s.followed).put("previousBoot", s.previousBoot);
     }
     static AutomationEngine.Session parseSession(JSONObject item, long now) throws JSONException {
         AutomationEngine.Session s = new AutomationEngine.Session();
@@ -216,6 +221,11 @@ final class SystemStateStore {
         if (s.followed && (!s.temporary || s.launchExpected || !s.sourceTab.isEmpty()
                 || s.uid < 0 || s.uid / 100000 != user))
             throw new JSONException("invalid followed session");
+        if (item.has("previousBoot") && !(item.get("previousBoot") instanceof Boolean))
+            throw new JSONException("invalid previous boot marker");
+        s.previousBoot = item.optBoolean("previousBoot", false);
+        if (s.previousBoot && s.phase != AutomationEngine.Phase.UNRESOLVED)
+            throw new JSONException("previous boot marker requires an unresolved session");
         if (s.phase == AutomationEngine.Phase.ENABLING) s.phase = AutomationEngine.Phase.UNRESOLVED;
         return s;
     }

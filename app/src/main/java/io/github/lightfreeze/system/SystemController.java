@@ -64,10 +64,12 @@ final class SystemController implements AutomationEngine.Host, FrozenUrlHooks.Ga
         worker.post(() -> initialize(wm, loader, windowHookInstalled));
     }
     private void initialize(Object wm, ClassLoader loader, boolean windowHookInstalled) {
+        // SystemServer increments this volatile property on runtime restarts within the same boot.
+        int startCount = FrameworkAccess.systemServerStartCount(loader);
         try {
             framework = new FrameworkAccess(context, wm, loader, moduleApk);
             framework.setHighRiskAllowedSource(() -> engine.policy.highRiskAllowed());
-            store = new SystemStateStore(); store.load(engine, now());
+            store = new SystemStateStore(); store.load(engine, now(), startCount == 1);
             persist(engine);
             hasActiveSessions = engine.sessions.values().stream().anyMatch(s -> s.phase == AutomationEngine.Phase.ACTIVE);
             leaveSupported = windowHookInstalled && framework.visibilitySupported;
@@ -89,7 +91,9 @@ final class SystemController implements AutomationEngine.Host, FrozenUrlHooks.Ga
         }
         diagnostic("system_ready healthy=" + engine.healthy + " visibility=" + leaveSupported
                 + " lock=" + lockSupported + " cardHooks=" + cardHookInstalled + " urlHooks=" + frozenUrlHooksInstalled
-                + " sessions=" + engine.sessions.size() + " capability=" + capabilityProblem);
+                + " sessions=" + engine.sessions.size() + " systemServerStartCount=" + startCount
+                + " previousBootUnresolved=" + engine.sessions.values().stream().filter(s -> s.previousBoot).count()
+                + " capability=" + capabilityProblem);
         if (engine.healthy) { seedFollowed("boot"); engine.onEvent(); }
     }
     void setFrozenUrlHooks(boolean installed, String problem) {

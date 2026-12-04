@@ -13,6 +13,7 @@ final class AutomationEngine {
         Target target; String requestId, digest; int uid, original; long lease, generation, activeSince;
         String sourceTab = "", lastDiagnostic = "";
         Phase phase; boolean temporary, cancelled, firstVisible, followed, launchExpected = true;
+        boolean previousBoot;
         // Trigger clocks and card gestures belong to this boot; they are deliberately not persisted.
         long lockDeadline = -1;
         boolean cardPending;
@@ -193,7 +194,8 @@ final class AutomationEngine {
         if (setting == 0 || setting == 1) ownedFreezes.remove(t);
         if (success && s.temporary && !s.cancelled && (setting == 0 || setting == 1)
                 && policy.managed.contains(t.packageName) && policy.modeFor(t.packageName) != 0) {
-            s.phase = Phase.ACTIVE; s.activeSince = host.now(); s.firstVisible = !s.launchExpected;
+            s.phase = Phase.ACTIVE; s.previousBoot = false;
+            s.activeSince = host.now(); s.firstVisible = !s.launchExpected;
         } else { sessions.remove(t); complete(s); }
         persist();
         diagnose(s, "lease_finish success=" + success + " setting=" + setting + " phase=" + s.phase);
@@ -345,8 +347,12 @@ final class AutomationEngine {
     private void clearTimer(Target target) { deadlines.remove(target); host.cancel(target); }
     void prepareSelfFreeze() throws Exception {
         requireHealthy();
-        if (sessions.values().stream().anyMatch(s -> s.phase != Phase.ACTIVE))
-            throw new IllegalStateException("manual operation still in flight");
+        for (Session s : sessions.values()) {
+            if (s.phase == Phase.ENABLING)
+                throw new IllegalStateException("应用 " + s.target.packageName + " 正在操作，请完成后再冻结轻冻本体。");
+            if (s.phase == Phase.UNRESOLVED && !s.previousBoot)
+                throw new IllegalStateException("应用 " + s.target.packageName + " 的操作结果未确认，请完整重启手机后再冻结轻冻本体。");
+        }
         persist();
     }
     private void persist() throws Exception {

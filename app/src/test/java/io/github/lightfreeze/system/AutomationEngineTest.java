@@ -146,10 +146,39 @@ public class AutomationEngineTest {
     }
     @Test public void selfFreezeIsBlockedDuringUnknownBackendOperation() throws Exception {
         Fake f = new Fake(); AutomationEngine e = active(f, 4);
-        e.acquire(TARGET, "manual", 10001, "digest", 0, false);
-        try { e.prepareSelfFreeze(); fail(); } catch (IllegalStateException expected) { }
+        long lease = e.acquire(TARGET, "manual", 10001, "digest", 0, false);
+        assertThrows(IllegalStateException.class, e::prepareSelfFreeze);
+        e.finish(TARGET, "manual", lease, false, true, 0);
+        assertThrows(IllegalStateException.class, e::prepareSelfFreeze);
         assertEquals(1, e.sessions.size()); assertEquals(0, f.writes);
     }
+    @Test public void coldBootAllowsSelfFreezeWhileKeepingUnresolvedTargetExcluded() throws Exception {
+        Fake f = new Fake(); AutomationEngine previous = active(f, 4);
+        previous.acquire(TARGET, "interrupted", 10001, "digest", 0, false);
+        var saved = SystemStateStore.snapshot(previous);
+        saved.getJSONArray("sessions").getJSONObject(0).remove("previousBoot");
+
+        AutomationEngine restarted = new AutomationEngine(f);
+        SystemStateStore.restore(restarted, saved, 0);
+        assertThrows(IllegalStateException.class, restarted::prepareSelfFreeze);
+
+        AutomationEngine cold = new AutomationEngine(f);
+        SystemStateStore.restore(cold, saved, 0, true);
+        cold.prepareSelfFreeze();
+        assertEquals(AutomationEngine.Phase.UNRESOLVED, cold.sessions.get(TARGET).phase);
+        assertThrows(IllegalStateException.class, () -> cold.acquire(TARGET, "new", 10001, "digest", 0, false));
+        assertEquals(0, f.writes);
+
+        AutomationEngine second = new AutomationEngine(f);
+        SystemStateStore.restore(second, SystemStateStore.snapshot(cold), 0);
+        second.prepareSelfFreeze();
+        assertEquals(AutomationEngine.Phase.UNRESOLVED, second.sessions.get(TARGET).phase);
+
+        var other = new AutomationEngine.Target("example.other", 0);
+        second.acquire(other, "running", 10002, "digest2", 0, false);
+        assertThrows(IllegalStateException.class, second::prepareSelfFreeze);
+    }
+
     @Test public void reopeningWhileSnapshotIsWrittenPreventsFreeze() throws Exception {
         Fake f = new Fake(); AutomationEngine e = active(f, 4);
         f.visible = true; e.onEvent(); f.visible = false; e.onEvent();
