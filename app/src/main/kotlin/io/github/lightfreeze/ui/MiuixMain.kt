@@ -74,7 +74,6 @@ class MiuixMain(
         val selected: Set<String>,
         val filter: String,
         val empty: String,
-        val writable: Boolean,
     )
 
     fun catalog() {
@@ -82,7 +81,7 @@ class MiuixMain(
         val state = Catalog(
             home, host.uiQuery(), host.uiSearchVisible(), host.uiTabs().map { it.key to it.value },
             host.uiSelectedTab(), host.uiVisibleEntries().map { AppRow(it, host.uiStateLabel(it), host.uiAvailable(it)) },
-            host.uiSelected(), host.uiFilterLabel(), host.uiEmptyMessage(), host.uiWritesAllowed(),
+            host.uiSelected(), host.uiFilterLabel(), host.uiEmptyMessage(),
         )
         bridge.page(if (state.selected.isEmpty()) if (home) "轻冻" else "应用" else "已选择 ${state.selected.size} 项", false, host.uiDestination()) { padding ->
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
@@ -94,19 +93,23 @@ class MiuixMain(
     @Composable
     private fun CatalogContent(state: Catalog, modifier: Modifier) {
         val enabled = !LocalUiBusy.current
+        val browse = enabled || bridge.catalogPreview
+        val writable = enabled && host.uiWritesAllowed()
         Column(modifier) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("${state.rows.size} 个应用", Modifier.weight(1f), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                IconButton(onClick = host::uiToggleSearch, enabled = enabled) { MiuixUi.ResourceIcon(R.drawable.ic_search, "搜索") }
+                IconButton(onClick = host::uiToggleSearch, enabled = browse) { MiuixUi.ResourceIcon(R.drawable.ic_search, "搜索") }
                 IconButton(onClick = host::uiFilters, enabled = enabled) { MiuixUi.ResourceIcon(R.drawable.ic_filter, "筛选") }
                 IconButton(onClick = host::uiCatalogMenu, enabled = enabled) { MiuixUi.ResourceIcon(R.drawable.ic_more, "更多") }
             }
             if (state.searchVisible || state.query.isNotEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    MiuixUi.SearchField(state.query, host::uiSearch)
+                    CompositionLocalProvider(LocalUiBusy provides !browse) {
+                        MiuixUi.SearchField(state.query, host::uiSearch)
+                    }
                 }
             }
             if (state.home) {
@@ -123,7 +126,7 @@ class MiuixMain(
                                 color = if (active) MiuixTheme.colorScheme.primaryContainer else MiuixTheme.colorScheme.surfaceContainer,
                                 contentColor = if (active) MiuixTheme.colorScheme.onPrimaryContainer else MiuixTheme.colorScheme.onSurfaceContainer,
                             ),
-                            onClick = { if (enabled) host.uiSelectTab(id) },
+                            onClick = { if (browse) host.uiSelectTab(id) },
                             onLongPress = { if (enabled) host.uiTabActions(id) },
                         ) { Text(title, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal) }
                     }
@@ -163,11 +166,11 @@ class MiuixMain(
                     }
                 }
                 if (state.home) FloatingActionButton(
-                    onClick = { if (enabled && state.writable) host.uiFreezeVisible() },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).alpha(if (enabled && state.writable) 1f else .4f)
+                    onClick = { if (writable) host.uiFreezeVisible() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).alpha(if (writable) 1f else .4f)
                         .semantics {
                             contentDescription = if (state.selected.isEmpty()) "冻结当前可见的已管理应用" else "冻结所选 ${state.selected.size} 个应用"
-                            if (!enabled || !state.writable) disabled()
+                            if (!writable) disabled()
                         },
                 ) {
                     CompositionLocalProvider(LocalContentColor provides MiuixTheme.colorScheme.onPrimary) {
@@ -175,7 +178,7 @@ class MiuixMain(
                     }
                 }
             }
-            if (state.selected.isNotEmpty()) SelectionBar(state)
+            if (state.selected.isNotEmpty()) SelectionBar(state, writable)
         }
     }
 
@@ -230,15 +233,15 @@ class MiuixMain(
     }
 
     @Composable
-    private fun SelectionBar(state: Catalog) {
+    private fun SelectionBar(state: Catalog, writable: Boolean) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("已选择 ${state.selected.size} 个应用", style = MiuixTheme.textStyles.footnote1)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { MiuixUi.Action("全选结果", host::uiSelectAll) }
-                item { MiuixUi.Action(tags.assignmentAction(state.selected), host::uiAssignSelection, enabled = state.writable) }
-                item { MiuixUi.Action("冻结", { host.uiBatch(true) }, enabled = state.writable) }
-                item { MiuixUi.Action("解冻", { host.uiBatch(false) }, enabled = state.writable) }
-                item { MiuixUi.Action("移出管理", host::uiRemoveSelection, enabled = state.writable) }
+                item { MiuixUi.Action(tags.assignmentAction(state.selected), host::uiAssignSelection, enabled = writable) }
+                item { MiuixUi.Action("冻结", { host.uiBatch(true) }, enabled = writable) }
+                item { MiuixUi.Action("解冻", { host.uiBatch(false) }, enabled = writable) }
+                item { MiuixUi.Action("移出管理", host::uiRemoveSelection, enabled = writable) }
                 item { MiuixUi.Action("取消", host::uiCancelSelection) }
             }
         }

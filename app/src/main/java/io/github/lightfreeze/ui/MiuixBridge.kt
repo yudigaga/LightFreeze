@@ -69,6 +69,7 @@ class MiuixBridge(private val host: MainActivity) {
     private var currentPage by mutableStateOf<Page?>(null)
     private var currentDialog by mutableStateOf<Dialog?>(null)
     private var taskBusy by mutableStateOf(false)
+    var catalogPreview by mutableStateOf(false)
     private var feedbackMessage by mutableStateOf("")
     private var failure by mutableStateOf(false)
     private var canDismissDialog by mutableStateOf(true)
@@ -84,7 +85,13 @@ class MiuixBridge(private val host: MainActivity) {
         currentPage = Page(title, back, destination, body)
     }
 
-    fun setBusy(value: Boolean) { taskBusy = value }
+    fun setBusy(value: Boolean) {
+        taskBusy = value
+        catalogPreview = false
+    }
+
+    private fun navigationEnabled(id: Int) = currentDialog == null &&
+        (!taskBusy || catalogPreview && (id == MainActivity.HOME || id == MainActivity.APPS))
 
     @JvmOverloads
     fun setMessage(value: String, failure: Boolean = false) {
@@ -148,7 +155,7 @@ class MiuixBridge(private val host: MainActivity) {
                                         onClick = { host.uiNavigate(id) },
                                         icon = ImageVector.vectorResource(icon),
                                         label = label,
-                                        enabled = !taskBusy && currentDialog == null,
+                                        enabled = navigationEnabled(id),
                                     )
                                 }
                             }
@@ -173,7 +180,7 @@ class MiuixBridge(private val host: MainActivity) {
                                             onClick = { host.uiNavigate(id) },
                                             icon = ImageVector.vectorResource(icon),
                                             label = label,
-                                            enabled = !taskBusy && currentDialog == null,
+                                            enabled = navigationEnabled(id),
                                         )
                                     }
                                 }

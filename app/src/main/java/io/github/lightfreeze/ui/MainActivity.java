@@ -58,6 +58,7 @@ public final class MainActivity extends AppCompatActivity {
     private String emptyMessage = "正在读取应用…";
     private Bundle systemStatus = new Bundle();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService catalogWorker = Executors.newSingleThreadExecutor();
     private final List<AppEntry> entries = new ArrayList<>();
     private List<AppEntry> visibleEntries = new ArrayList<>();
     private final Set<String> selected = new HashSet<>(), externallyRestricted = new HashSet<>(), unknownStates = new HashSet<>();
@@ -183,6 +184,7 @@ public final class MainActivity extends AppCompatActivity {
         Runnable exportCleanup = tagUi == null ? null : tagUi.exportCleanupOnDestroy();
         if (exportCleanup != null) worker.execute(exportCleanup);
         worker.shutdown(); // Finish an already-authorized write and its verification before releasing the executor.
+        catalogWorker.shutdown();
         super.onDestroy();
     }
 
@@ -206,7 +208,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void navigateBack() {
         if (bridge != null && bridge.handleBack()) return;
-        if (busy) return;
+        if (busy && !bridge.getCatalogPreview()) return;
         if (tagsPage) { if (!tagUi.back()) navigate(destination); }
         else if (!selected.isEmpty()) { selected.clear(); updateBatchBar(); }
         else if (catalogVisible() && searchVisible) { query = ""; rememberQuery(); searchVisible = false; hideKeyboard(); applyFilter(); }
@@ -322,6 +324,7 @@ public final class MainActivity extends AppCompatActivity {
             List<AppEntry> loaded = repository.load(true);
             Restrictions restrictions = readRestrictions(loaded);
             return () -> {
+                if (catalogRefreshPending || !observingPackages) return;
                 replaceCatalog(loaded, restrictions);
                 if (catalogVisible()) applyFilter();
                 else if (settingsPage) showSettings();
@@ -347,13 +350,13 @@ public final class MainActivity extends AppCompatActivity {
     private void refresh(boolean requestRootCheck, String completionMessage, boolean completionFailure) {
         if (busy || isDestroyed()) return;
         catalogRefreshPending = false;
-        runTask("正在读取权限和系统状态…", () -> {
-            synchronized (SettingsStore.class) {
-                if (!mainClaimConfirmed && !SelfFreezePreparation.current(mainClaimGeneration)) {
-                    needsKeepConfirmation |= settings.getSelfFreeze() || SelfFreezePreparation.requiresKeep();
-                    mainClaimGeneration = SettingsStore.beginMainClaim();
-                }
+        synchronized (SettingsStore.class) {
+            if (!mainClaimConfirmed && !SelfFreezePreparation.current(mainClaimGeneration)) {
+                needsKeepConfirmation |= settings.getSelfFreeze() || SelfFreezePreparation.requiresKeep();
+                mainClaimGeneration = SettingsStore.beginMainClaim();
             }
+        }
+        runTask("正在读取权限和系统状态…", () -> CatalogRefresh.load(catalogWorker, () -> {
             Bundle actual = BridgeClient.request(this, Protocol.STATUS, new Bundle(), 2500);
             String claimProblem = "";
             if (!mainClaimConfirmed) {
@@ -369,24 +372,29 @@ public final class MainActivity extends AppCompatActivity {
                     if (!mainClaimConfirmed) claimProblem = "本体准备已更新，请重新刷新并确认保持解冻。";
                 } else if (claimProblem.isEmpty()) claimProblem = "本体解冻状态未确认；请检查系统模块后重试刷新，当前仅查看状态。";
             }
-            List<AppEntry> loaded = repository.load(true);
-            Restrictions restrictions = readRestrictions(loaded);
             boolean root = "root".equals(settings.getBackend());
             OperationResult backend = !root || requestRootCheck ? controller.checkBackend() : null;
             final Bundle actualStatus = actual;
             final String keepProblem = claimProblem;
             return () -> {
-                replaceCatalog(loaded, restrictions);
                 if (backend != null) backendStatus = (root ? "上次检查：" : "") + backend.message;
                 systemStatus = actualStatus;
                 if (tagsPage) tagUi.show();
                 else if (settingsPage) showSettings();
                 else if (destination == ABOUT) showAbout();
-                else applyFilter();
                 if (!keepProblem.isEmpty()) notifyMessage(keepProblem, true);
                 else if (completionMessage != null) notifyMessage(completionMessage, completionFailure);
             };
-        }, true);
+        }, () -> {
+            List<AppEntry> loaded = repository.load(true);
+            Restrictions restrictions = readRestrictions(loaded);
+            return () -> {
+                replaceCatalog(loaded, restrictions);
+                bridge.setCatalogPreview(true);
+                if (catalogVisible()) applyFilter();
+            };
+        }, this::runOnUiThread, () -> observingPackages && !catalogRefreshPending
+                && !isDestroyed() && !isFinishing()), true);
     }
 
     private void requestBackendPermission() {
@@ -674,7 +682,7 @@ public final class MainActivity extends AppCompatActivity {
         target.setImageResource(R.drawable.ic_launcher);
         iconTargets.computeIfAbsent(pkg, key -> new ArrayList<>()).add(new java.lang.ref.WeakReference<>(target));
         if (!loadingIcons.add(pkg)) return;
-        worker.execute(() -> {
+        catalogWorker.execute(() -> {
             Drawable drawable;
             try { drawable = getPackageManager().getApplicationIcon(pkg); }
             catch (PackageManager.NameNotFoundException | RuntimeException e) { drawable = getDrawable(R.drawable.ic_launcher); }
@@ -714,14 +722,16 @@ public final class MainActivity extends AppCompatActivity {
     public String uiRuleLabel(AppEntry app) { return ownerRuleName(app.packageName) + " · " + io.github.yudigaga.lightfreeze.core.FreezeTriggers.describe(settings.getEffectiveMode(app.packageName)); }
     public boolean uiManaged(AppEntry app) { return settings.getAllManagedPackages().contains(app.packageName); }
     public boolean uiAvailable(AppEntry app) { return available(app); }
-    public void uiNavigate(int next) { if (!busy) navigate(next); }
+    public void uiNavigate(int next) {
+        if (!busy || (bridge.getCatalogPreview() && (next == HOME || next == APPS))) navigate(next);
+    }
     public void uiBack() { navigateBack(); }
     public void uiToggleSearch() { searchVisible = !searchVisible; if (!searchVisible) { query = ""; rememberQuery(); hideKeyboard(); } applyFilter(); }
     public void uiSearch(String value) { query = value; rememberQuery(); applyFilter(); }
     public void uiSetFilters(boolean[] values) {
         thirdParty = values[0]; official = values[1]; frozenOnly = values[2]; unfrozenOnly = values[3]; selected.clear(); applyFilter();
     }
-    public void uiSelectTab(String id) { if (busy) return; selectedTabId = id; selected.clear(); applyFilter(); }
+    public void uiSelectTab(String id) { if (busy && !bridge.getCatalogPreview()) return; selectedTabId = id; selected.clear(); applyFilter(); }
     public void uiAppClick(AppEntry app) { if (!busy) { if (selected.isEmpty()) showDetail(app); else uiToggleSelected(app); } }
     public void uiToggleSelected(AppEntry app) { if (!busy) { if (!selected.add(app.packageName)) selected.remove(app.packageName); updateBatchBar(); } }
     public void uiSelectAll() { if (!busy) { selected.clear(); selected.addAll(packageNames(visibleEntries)); updateBatchBar(); } }
