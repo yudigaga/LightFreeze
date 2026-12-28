@@ -397,6 +397,10 @@ class MiuixMain(
     }
 
     fun detail(app: AppEntry) {
+        if (app.packageName == "android") {
+            info(app.label, "android · 系统平台包\n此项仅供查看，可随完整目录导出。")
+            return
+        }
         val managed: Boolean
         val rule: String
         try { managed = host.uiManaged(app); rule = host.uiRuleLabel(app) }

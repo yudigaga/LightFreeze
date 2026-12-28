@@ -443,18 +443,16 @@ public final class MainActivity extends AppCompatActivity {
                 freeze ? "会停止所选应用及其任务，已冻结项直接跳过。每项独立核查并显示实际结果。"
                         : "解冻所选应用，各自采用所属标签或未分组默认规则。不会批量打开应用。",
                 "执行", () -> runTask("正在处理所选应用…", () -> {
-                    StringBuilder report = new StringBuilder();
-                    List<OperationResult> results = controller.changeAll(targets, freeze, true);
-                    for (int i = 0; i < targets.size(); i++) {
-                        AppEntry app = targets.get(i); OperationResult result = results.get(i);
-                        report.append(app.label).append(result.success ? "：成功 · " : "：失败 · ").append(result.message).append('\n');
-                    }
-                    Set<String> touched = packageNames(targets);
-                    List<AppEntry> loaded = repository.loadPackages(touched);
-                    Restrictions restrictions = readRestrictions(loaded);
+                    CatalogTargets.BatchReport report = CatalogTargets.change(targets,
+                            work -> controller.changeAll(work, freeze, true), repository::loadPackages);
+                    Restrictions restrictions = report.refreshed() == null ? null : readRestrictions(report.refreshed());
                     return () -> {
-                        selected.clear(); applyEntryUpdates(touched, loaded, restrictions);
-                        presentation.info("批量操作结果", report.toString());
+                        selected.clear();
+                        if (restrictions == null) {
+                            unknownStates.addAll(report.touched());
+                            applyFilter();
+                        } else applyEntryUpdates(report.touched(), report.refreshed(), restrictions);
+                        presentation.info("批量操作结果", report.text());
                     };
                 }));
     }
@@ -654,6 +652,7 @@ public final class MainActivity extends AppCompatActivity {
                 : externallyRestricted.contains(app.packageName)
                 ? "外部限制" + (app.frozen ? " · 已冻结" : "")
                 : app.frozen ? "已冻结" : available(app) ? "可用" : "外部限制";
+        if ("android".equals(app.packageName)) return "系统平台 · 只读";
         return state + (managedSnapshot.contains(app.packageName) ? " · 已管理" : "")
                 + (app.systemApp ? " · 系统" : "");
     }
@@ -748,7 +747,14 @@ public final class MainActivity extends AppCompatActivity {
     public void uiToggleSelected(AppEntry app) { if (!busy) { if (!selected.add(app.packageName)) selected.remove(app.packageName); updateBatchBar(); } }
     public void uiSelectAll() { if (!busy) { selected.clear(); selected.addAll(packageNames(visibleEntries)); updateBatchBar(); } }
     public void uiCancelSelection() { if (!busy) { selected.clear(); updateBatchBar(); } }
-    public void uiAssignSelection() { if (!busy) tagUi.addToTag(Set.copyOf(selected)); }
+    public void uiAssignSelection() {
+        if (busy) return;
+        if (selected.contains("android")) {
+            notifyMessage("系统平台包仅供查看，请取消勾选后再加入标签。", true);
+            return;
+        }
+        tagUi.addToTag(Set.copyOf(selected));
+    }
     public void uiRemoveSelection() {
         if (busy) return;
         List<AppEntry> targets = new ArrayList<>(); Set<String> managed = settings.getAllManagedPackages();
