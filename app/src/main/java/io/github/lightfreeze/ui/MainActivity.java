@@ -712,6 +712,23 @@ public final class MainActivity extends AppCompatActivity {
     public boolean uiBusy() { return busy; }
     public boolean uiWritesAllowed() { return !writesBlocked(); }
     public Bundle uiSystemStatus() { return new Bundle(systemStatus); }
+    public String uiSystemSummary() { return SystemStatusText.summary(systemStatus::get, BuildConfig.VERSION_CODE); }
+    public String uiSystemDetails() { return SystemStatusText.details(systemStatus::get, BuildConfig.VERSION_CODE); }
+    public void uiRefreshSystem() {
+        if (busy) return;
+        if (!mainClaimConfirmed || SelfFreezePreparation.blocked()) {
+            refresh();
+            return;
+        }
+        runTask("正在刷新系统增强状态…", () -> {
+            Bundle actual = BridgeClient.request(this, Protocol.STATUS, new Bundle(), 2500);
+            return () -> {
+                systemStatus = actual;
+                showSettings();
+                presentation.systemInfo();
+            };
+        });
+    }
     public String uiBackendStatus() { return backendStatus; }
     public boolean[] uiFilterFlags() { return new boolean[]{thirdParty, official, frozenOnly, unfrozenOnly}; }
     public String uiFilterLabel() {

@@ -307,9 +307,7 @@ class MiuixMain(
                 Card(insideMargin = PaddingValues(0.dp)) {
                     Preference("操作权限", if (root) "Root" else "Shizuku", R.drawable.ic_power, action = host::uiBackendDialog)
                     Preference(if (root) "检查 Root 授权" else "请求 Shizuku 授权", backend, R.drawable.ic_shield, action = host::uiRequestPermission)
-                    val version = actual.getString("moduleVersionName") ?: "版本未知"
-                    val module = if (!actual.getBoolean("ready")) "尚未就绪 · 点击查看与刷新" else "系统模块 $version" + if (actual.getInt("moduleVersionCode") < BuildConfig.VERSION_CODE) " · 请重启加载更新" else " · 已就绪"
-                    Preference("系统增强", module, R.drawable.ic_info) { systemInfo() }
+                    Preference("系统增强", host.uiSystemSummary(), R.drawable.ic_info) { systemInfo() }
                 }
                 MiuixUi.Section("标签与保护")
                 Card(insideMargin = PaddingValues(0.dp)) {
@@ -391,11 +389,11 @@ class MiuixMain(
         }
     }
 
-    private fun systemInfo() = bridge.dialog("系统增强状态") {
-        SelectionContainer { MiuixUi.Description(host.uiSystemStatus().getString("message", "尚未收到系统回执。请在 API 102 框架中启用模块，作用域选择 Android 系统，并重启。")) }
+    fun systemInfo() = bridge.dialog("系统增强状态") {
+        SelectionContainer { MiuixUi.Description(host.uiSystemDetails()) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MiuixUi.Action("关闭", bridge::dismissDialog, modifier = Modifier.weight(1f))
-            MiuixUi.Action("刷新", { bridge.dismissDialog(); host.uiRefresh() }, primary = true, modifier = Modifier.weight(1f))
+            MiuixUi.Action("刷新", { bridge.dismissDialog(); host.uiRefreshSystem() }, primary = true, modifier = Modifier.weight(1f))
         }
     }
 
