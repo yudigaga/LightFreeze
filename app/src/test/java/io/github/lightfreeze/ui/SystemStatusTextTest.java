@@ -45,4 +45,13 @@ public class SystemStatusTextTest {
         assertTrue(text.contains("划卡回冻 · 未知"));
         assertTrue(text.contains("会话 · 未知"));
     }
+
+    @Test public void transportFailureIsNotDisplayedAsATimeout() {
+        assertTrue(SystemStatusText.details(Map.of("unavailable", true, "message",
+                "无法联系系统模块：SecurityException")::get, 21).contains("SecurityException"));
+        assertTrue(SystemStatusText.summary(Map.of("unavailable", true, "message",
+                "操作被中断，结果未确认")::get, 21).contains("中断"));
+        assertFalse(SystemStatusText.details(Map.of("ok", false, "message",
+                "拒绝请求 token=private")::get, 21).contains("private"));
+    }
 }

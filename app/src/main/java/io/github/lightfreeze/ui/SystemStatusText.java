@@ -6,7 +6,13 @@ final class SystemStatusText {
     private SystemStatusText() { }
 
     static String summary(Function<String, ?> field, int installedVersion) {
-        if (Boolean.TRUE.equals(field.apply("unavailable"))) return "系统模块未响应";
+        if (Boolean.TRUE.equals(field.apply("unavailable"))) {
+            if (field.apply("message") instanceof String message) {
+                if (message.matches("无法联系系统模块：[A-Za-z0-9_$]+")) return message;
+                if (message.startsWith("操作被中断")) return "系统状态查询中断";
+            }
+            return "系统模块未响应";
+        }
         if (!Boolean.TRUE.equals(field.apply("ok"))) return "尚未确认系统状态";
         String module = "系统模块 " + value(field.apply("moduleVersionName"));
         if (field.apply("moduleVersionCode") instanceof Integer loaded && loaded != installedVersion)
