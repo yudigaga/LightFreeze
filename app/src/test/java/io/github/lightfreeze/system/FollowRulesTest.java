@@ -129,4 +129,82 @@ public class FollowRulesTest {
         assertThrows(Exception.class, () -> e.followAll(List.of(new AutomationEngine.FollowCandidate(APP, 10001, "digest", 0))));
         e.onTaskRemoved(APP); assertEquals(0, h.writes); assertFalse(e.healthy);
     }
+
+    private static final AutomationEngine.Target OTHER = new AutomationEngine.Target("example.other", 0);
+    private static final class BatchHost implements AutomationEngine.Host {
+        final List<AutomationEngine.Target> writes = new ArrayList<>();
+        final Map<AutomationEngine.Target, Runnable> timers = new HashMap<>();
+        int saves, failAt;
+        long now;
+        boolean failObservation;
+        public long now() { return now; }
+        public AutomationEngine.Observation observe(AutomationEngine.Session s) throws Exception {
+            if (failObservation && s.target.equals(APP)) throw new Exception("package unavailable");
+            return new AutomationEngine.Observation(true, writes.contains(s.target) ? 3 : 0,
+                    true, false, true, true, true, false);
+        }
+        public void freeze(AutomationEngine.Session s) { writes.add(s.target); }
+        public void persist(AutomationEngine e) throws Exception {
+            if (++saves == failAt) throw new Exception("disk full");
+        }
+        public void schedule(AutomationEngine.Target target, long delay, Runnable task) { timers.put(target, task); }
+        public void cancel(AutomationEngine.Target target) { timers.remove(target); }
+    }
+    private static AutomationEngine twoApps(BatchHost host, long delay) throws Exception {
+        AutomationEngine engine = new AutomationEngine(host);
+        engine.setPolicy(new AutomationEngine.Policy(5, delay, 10000, true,
+                Set.of(APP.packageName(), OTHER.packageName()), Map.of()));
+        engine.followAll(List.of(new AutomationEngine.FollowCandidate(APP, 10001, "first", 0),
+                new AutomationEngine.FollowCandidate(OTHER, 10002, "second", 0)));
+        host.saves = 0;
+        return engine;
+    }
+    @Test public void failureBeforeFirstWriteStopsTheEntireEvent() throws Exception {
+        checkBatchFailure(1, List.of());
+    }
+    @Test public void failureAfterFirstWriteStopsTheEntireEvent() throws Exception {
+        checkBatchFailure(2, List.of(APP));
+    }
+    private static void checkBatchFailure(int failAt, List<AutomationEngine.Target> expected) throws Exception {
+        BatchHost host = new BatchHost(); AutomationEngine engine = twoApps(host, 0);
+        host.failAt = failAt; engine.onEvent();
+        assertEquals(expected, host.writes);
+        assertEquals(failAt, host.saves);
+        assertFalse(engine.healthy);
+        assertEquals("Atomic snapshot failed: disk full", engine.problem);
+        assertEquals(AutomationEngine.Phase.ACTIVE, engine.sessions.get(OTHER).phase);
+        engine.onEvent(); engine.onTaskRemoved(OTHER);
+        assertThrows(IllegalStateException.class, () -> engine.acquire(OTHER, "manual", 10002, "second", 0, false));
+        assertEquals(expected, host.writes);
+    }
+    @Test public void snapshotFailureCancelsQueuedTimersAndBlocksStaleCallbacks() throws Exception {
+        BatchHost host = new BatchHost(); AutomationEngine engine = twoApps(host, 3000);
+        engine.onEvent();
+        Runnable stale = host.timers.get(OTHER);
+        host.now = 3000; host.failAt = 1;
+        host.timers.get(APP).run();
+        assertTrue(host.timers.isEmpty()); assertTrue(engine.deadlines.isEmpty());
+        stale.run();
+        assertTrue(host.writes.isEmpty()); assertEquals("Atomic snapshot failed: disk full", engine.problem);
+    }
+    @Test public void packageObservationFailureIsIsolatedWhileHealthy() throws Exception {
+        BatchHost host = new BatchHost(); AutomationEngine engine = twoApps(host, 0);
+        host.failObservation = true; engine.onEvent();
+        assertTrue(engine.healthy); assertEquals(List.of(OTHER), host.writes);
+    }
+    @Test public void healthyEventFreezesBothAppsOnce() throws Exception {
+        BatchHost host = new BatchHost(); AutomationEngine engine = twoApps(host, 0);
+        engine.onEvent(); engine.onEvent();
+        assertTrue(engine.healthy); assertEquals(List.of(APP, OTHER), host.writes);
+    }
+    @Test public void policySyncCannotAcknowledgeAnUnhealthyController() throws Exception {
+        BatchHost host = new BatchHost(); AutomationEngine engine = twoApps(host, 3000);
+        PolicyAuthority authority = new PolicyAuthority(engine);
+        AutomationEngine.Policy immediate = new AutomationEngine.Policy(5, 0, 10000, true,
+                engine.policy.managed(), Map.of());
+        host.failAt = 2;
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> authority.sync(immediate));
+        assertEquals("Atomic snapshot failed: disk full", error.getMessage());
+        assertNull(authority.persistedToken(immediate)); assertTrue(host.writes.isEmpty());
+    }
 }

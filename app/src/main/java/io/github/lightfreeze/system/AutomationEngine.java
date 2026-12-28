@@ -87,7 +87,7 @@ final class AutomationEngine {
                 else s.cancelled = true;
             }
         }
-        persist(); onEvent();
+        persist(); onEvent(); requireHealthy();
         requireCancellationComplete();
     }
     private void requireCancellationComplete() {
@@ -213,13 +213,13 @@ final class AutomationEngine {
         } else { sessions.remove(t); complete(s); }
         persist();
         diagnose(s, "lease_finish success=" + success + " setting=" + setting + " phase=" + s.phase);
-        onEvent();
+        onEvent(); requireHealthy();
     }
     void abortLaunch(Target t, String id, long lease) throws Exception {
         requireHealthy(); Session s = requireLease(t, id, lease);
         if (s.phase != Phase.ACTIVE || !s.temporary || !s.launchExpected)
             throw new IllegalStateException("no confirmed launch session; lease retained");
-        s.activeSince = host.now() - 15000; s.firstVisible = false; clearTimer(t); onEvent();
+        s.activeSince = host.now() - 15000; s.firstVisible = false; clearTimer(t); onEvent(); requireHealthy();
     }
     private Session requireLease(Target t, String id, long lease) {
         Session s = sessions.get(t);
@@ -236,8 +236,8 @@ final class AutomationEngine {
         if (!healthy) return;
         for (Session s : new ArrayList<>(sessions.values())) {
             if (s.phase != Phase.ACTIVE) continue;
-            try { evaluate(s); }
-            catch (Exception e) { problem = e.getClass().getSimpleName() + ": " + e.getMessage(); diagnose(s, "rule_error " + problem); clearTimer(s.target); }
+            evaluateSafely(s);
+            if (!healthy) return;
         }
     }
     void onTaskRemoved(Target target) {
@@ -253,8 +253,17 @@ final class AutomationEngine {
             // Removing one of several cards must not arm a later unrelated disappearance.
             if (host.hasRecentTask(s)) { s.cardPending = false; return; }
         } catch (Exception e) { problem = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+        evaluateSafely(s);
+    }
+    private void evaluateSafely(Session s) {
         try { evaluate(s); }
-        catch (Exception e) { problem = e.getClass().getSimpleName() + ": " + e.getMessage(); clearTimer(target); }
+        catch (Exception e) {
+            if (healthy) {
+                problem = e.getClass().getSimpleName() + ": " + e.getMessage();
+                clearTimer(s.target);
+            }
+            diagnose(s, "rule_error " + problem);
+        }
     }
     private void evaluate(Session s) throws Exception {
         Observation o = host.observe(s);
@@ -305,10 +314,7 @@ final class AutomationEngine {
         long generation = s.generation;
         host.schedule(s.target, delay, () -> {
             Session current = sessions.get(s.target);
-            if (current == s && current.generation == generation && healthy) {
-                try { evaluate(current); }
-                catch (Exception e) { problem = e.getClass().getSimpleName() + ": " + e.getMessage(); diagnose(s, "rule_error " + problem); clearTimer(s.target); }
-            }
+            if (current == s && current.generation == generation && healthy) evaluateSafely(current);
         });
     }
     private void freeze(Session s) throws Exception {
