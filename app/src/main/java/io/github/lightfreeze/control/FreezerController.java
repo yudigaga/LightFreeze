@@ -311,12 +311,8 @@ public final class FreezerController {
     private OperationResult change(AppEntry app, boolean freeze, boolean temporary, String requestId,
                                    Bundle launchReceipt, boolean launchExpected, String sourceTab, boolean removeAfterThaw) {
         worker();
-        Bundle lease = null;
-        RecoveryStore.Record previous = null;
-        RecoveryStore.Record active = null;
-        boolean directEnable = false;
-        boolean writeStarted = false;
-        boolean bridgeFinished = false;
+        Identity initial;
+        RecoveryStore.Record previous;
         try {
             if (app == null) throw new IllegalArgumentException("请选择应用");
             if (removeAfterThaw && (freeze || temporary)) throw new IllegalArgumentException("移出管理只能采用持续解冻流程");
@@ -324,28 +320,37 @@ public final class FreezerController {
             if (app.userId != currentUser()) throw new IllegalArgumentException("首版仅允许操作当前用户");
             if (removeAfterThaw) settings.validateManagedRemoval(Set.of(app.packageName));
             previous = recovery.get(app.packageName, app.userId);
+            initial = identity(app);
+            if (previous != null && !matches(previous, initial)) return failed("应用已重新安装或身份变化，旧恢复记录不适用于当前安装");
+        } catch (Exception e) { return failed(message(e)); }
+        OperationResult outcome = changeVerified(app, freeze, temporary, requestId, launchReceipt, launchExpected,
+                sourceTab, removeAfterThaw, initial, previous);
+        return freeze ? outcome.forInstallation(initial.installation(app)) : outcome;
+    }
+
+    private OperationResult changeVerified(AppEntry app, boolean freeze, boolean temporary, String requestId,
+                                           Bundle launchReceipt, boolean launchExpected, String sourceTab, boolean removeAfterThaw,
+                                           Identity initial, RecoveryStore.Record previous) {
+        Bundle lease = null;
+        RecoveryStore.Record active = null;
+        boolean directEnable = false;
+        boolean writeStarted = false;
+        boolean bridgeFinished = false;
+        try {
             if (freeze) {
                 int live = pm.getApplicationEnabledSetting(app.packageName);
                 if (ControlRules.freezeAlreadySatisfied(live, previous != null && previous.pending)) {
-                    ApplicationInfo installed = pm.getApplicationInfo(app.packageName,
-                            PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS));
-                    if (installed.uid != app.uid || installed.uid / 100000 != app.userId)
-                        return failed("应用身份变化，请刷新列表");
-                    if (previous != null && !matches(previous, identity(app)))
-                        return failed("应用已重新安装或身份变化，旧恢复记录不适用于当前安装");
                     int confirmed = pm.getApplicationEnabledSetting(app.packageName);
                     if (AppEntry.isDisabledSetting(confirmed))
                         return ok("已冻结，已跳过重复操作（PM " + confirmed + "）");
                 }
             }
-            Identity initial = identity(app);
             boolean recoveryOnly = !freeze && temporary && restrictionReason(app.packageName, initial.info.uid) != null;
             if (recoveryOnly) temporary = false;
             if (freeze || temporary) {
                 String reason = restrictionReason(app.packageName, initial.info.uid);
                 if (reason != null) return failed(reason);
             }
-            if (previous != null && !matches(previous, initial)) return failed("应用已重新安装或身份变化，旧恢复记录不适用于当前安装");
             if (previous != null && previous.pending) return failed("此前操作结果待核对，已阻止冲突写入；请导出恢复清单，通过外部工具核对");
             int before = pm.getApplicationEnabledSetting(app.packageName);
             if (!freeze && before == 3) {
@@ -645,6 +650,10 @@ public final class FreezerController {
         if (batch != null) batch.backend = value;
         return value;
     }
+    Integer finalFreezeSetting(AppEntry app, OperationResult outcome) throws Exception {
+        Identity current = identity(app);
+        return outcome.finalSetting(current.installation(app), pm.getApplicationEnabledSetting(app.packageName));
+    }
     private Identity identity(AppEntry entry) throws Exception {
         if (entry == null) throw new IllegalArgumentException("请选择应用");
         Identity value = identity(entry.packageName, entry.userId);
@@ -687,5 +696,8 @@ public final class FreezerController {
     private static final class Identity {
         final ApplicationInfo info; final String signature; final long installedAt;
         Identity(ApplicationInfo info, String signature, long installedAt) { this.info = info; this.signature = signature; this.installedAt = installedAt; }
+        OperationResult.Installation installation(AppEntry app) {
+            return new OperationResult.Installation(app.packageName, app.userId, info.uid, signature, installedAt);
+        }
     }
 }

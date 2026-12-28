@@ -72,14 +72,19 @@ public final class TargetActions {
                 OperationResult result = app == null
                         ? new OperationResult(false, "未确认应用的安装或启用状态")
                         : outcomes.get(pkg);
-                try {
-                    if (freeze) finalSettings.add(readFinalSetting(pkg, app));
-                    else if (!result.success) readFinalSetting(pkg, app);
-                } catch (PackageManager.NameNotFoundException e) {
+                Integer finalSetting = null;
+                boolean checkMissing = app == null || (!freeze && !result.success);
+                if (freeze && app != null) {
+                    try { finalSetting = controller.finalFreezeSetting(app, result); }
+                    catch (PackageManager.NameNotFoundException e) { checkMissing = true; }
+                    catch (Exception e) { Log.w("LightFreeze", "冻结状态未确认 " + pkg + " " + e.getClass().getSimpleName()); }
+                }
+                if (checkMissing && confirmedUninstalled(repository, pkg)) {
                     notInstalled++;
                     report.append(app == null ? pkg : app.label).append("：当前用户未安装，已跳过\n");
                     continue;
                 }
+                if (freeze) finalSettings.add(finalSetting);
                 if (result.success) successes++;
                 else Log.w("LightFreeze", operation + " " + pkg + ": " + result.message);
                 report.append(app == null ? pkg : app.label).append(result.success ? "：成功 · " : "：失败 · ")
@@ -104,15 +109,11 @@ public final class TargetActions {
         }
     }
 
-    private Integer readFinalSetting(String pkg, AppEntry app) throws PackageManager.NameNotFoundException {
-        try {
-            PackageManager pm = context.getPackageManager();
-            ApplicationInfo info = pm.getApplicationInfo(pkg,
-                    PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS));
-            if (app == null || info.uid != app.uid || info.uid / 100000 != app.userId) return null;
-            return pm.getApplicationEnabledSetting(pkg);
-        } catch (RuntimeException e) {
-            return null;
+    private static boolean confirmedUninstalled(AppRepository repository, String pkg) {
+        try { return repository.isUninstalled(pkg); }
+        catch (RuntimeException e) {
+            Log.w("LightFreeze", "安装状态未确认 " + pkg + " " + e.getClass().getSimpleName());
+            return false;
         }
     }
 
