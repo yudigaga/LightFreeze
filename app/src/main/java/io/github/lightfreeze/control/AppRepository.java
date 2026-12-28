@@ -22,9 +22,7 @@ public final class AppRepository {
             boolean system = (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
             if ((!includeSystem && system) || info.packageName.equals(ownPackage) || info.uid / 100000 != user) continue;
             try {
-                int setting = pm.getApplicationEnabledSetting(info.packageName);
-                entries.add(new AppEntry(info.packageName, String.valueOf(pm.getApplicationLabel(info)), user, info.uid,
-                        setting, system, AppEntry.isDisabledSetting(setting)));
+                entries.add(entry(info.packageName, info, user, system));
             } catch (IllegalArgumentException ignored) { /* Uninstalled while the catalog was being read. */ }
         }
         Collator collator = Collator.getInstance();
@@ -42,13 +40,17 @@ public final class AppRepository {
                 ApplicationInfo info = pm.getApplicationInfo(pkg,
                         PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS));
                 if (info.uid / 100000 != user) continue;
-                int setting = pm.getApplicationEnabledSetting(pkg);
                 boolean system = (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-                entries.add(new AppEntry(pkg, String.valueOf(pm.getApplicationLabel(info)), user, info.uid,
-                        setting, system, AppEntry.isDisabledSetting(setting)));
+                entries.add(entry(pkg, info, user, system));
             } catch (PackageManager.NameNotFoundException | IllegalArgumentException ignored) { }
         }
         return entries;
+    }
+
+    private AppEntry entry(String pkg, ApplicationInfo info, int user, boolean system) {
+        int setting = pm.getApplicationEnabledSetting(pkg);
+        return new AppEntry(pkg, String.valueOf(pm.getApplicationLabel(info)), user, info.uid,
+                setting, system, info.enabled, (info.flags & ApplicationInfo.FLAG_SUSPENDED) != 0);
     }
 
     /** Check installation independently of catalog visibility and the app's enabled state. */

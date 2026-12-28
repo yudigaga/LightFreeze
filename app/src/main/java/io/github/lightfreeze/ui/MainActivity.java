@@ -8,7 +8,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.drawable.Drawable;
@@ -35,7 +34,6 @@ import io.github.yudigaga.lightfreeze.tags.AppTabs;
 import io.github.yudigaga.lightfreeze.tags.Tag;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -653,20 +651,9 @@ public final class MainActivity extends AppCompatActivity {
     }
     private Restrictions readRestrictions(List<AppEntry> items) {
         Restrictions result = new Restrictions();
-        PackageManager pm = getPackageManager();
-        Iterator<AppEntry> iterator = items.iterator();
-        while (iterator.hasNext()) {
-            AppEntry app = iterator.next();
-            try {
-                ApplicationInfo info = pm.getApplicationInfo(app.packageName,
-                        PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS));
-                if ((!app.frozen && !info.enabled) || (info.flags & ApplicationInfo.FLAG_SUSPENDED) != 0)
-                    result.restricted.add(app.packageName);
-            } catch (PackageManager.NameNotFoundException e) {
-                iterator.remove();
-            } catch (RuntimeException e) {
-                result.unknown.add(app.packageName);
-            }
+        for (AppEntry app : items) {
+            if (app.restriction == AppEntry.Restriction.EXTERNAL) result.restricted.add(app.packageName);
+            if (app.restriction == AppEntry.Restriction.UNKNOWN) result.unknown.add(app.packageName);
         }
         return result;
     }
