@@ -28,6 +28,7 @@ public final class SettingsStore {
     private final SharedPreferences prefs;
     private final Context context;
     private final TagStore tags;
+    private CatalogSnapshot catalog;
     public SettingsStore(Context context) {
         this.context = context.getApplicationContext();
         prefs = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -119,6 +120,17 @@ public final class SettingsStore {
         String encoded = prefs.getString("managementState", null);
         return encoded == null ? ManagementState.checked(prefs.getStringSet("managed", Collections.emptySet()), tags.getAll())
                 : ManagementState.decode(encoded);
+    }
+    public CatalogSnapshot catalogSnapshot() {
+        synchronized (SettingsStore.class) {
+            // A shortcut or URL can update the same preferences through a different store instance.
+            String encoded = prefs.getString("managementState", null);
+            CatalogSnapshot.Source source = new CatalogSnapshot.Source(encoded,
+                    encoded == null ? prefs.getStringSet("managed", Set.of()) : Set.of(),
+                    encoded == null ? tags.encoded() : null, getMode(), prefs.getString("homeTabLayout", null));
+            catalog = CatalogSnapshot.read(catalog, source, this::managementState);
+            return catalog;
+        }
     }
     public List<Tag> getTags() {
         synchronized (SettingsStore.class) { return TagRules.concreteTags(managementState().tags, getMode()); }

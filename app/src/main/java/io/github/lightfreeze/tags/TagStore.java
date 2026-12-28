@@ -10,11 +10,12 @@ public final class TagStore {
     public TagStore(Context context) {
         prefs = context.getApplicationContext().getSharedPreferences("tags", Context.MODE_PRIVATE);
     }
+    public String encoded() {
+        synchronized (LOCK) { return prefs.getString("config", null); }
+    }
     public List<Tag> getAll() {
-        synchronized (LOCK) {
-            String json = prefs.getString("config", null);
-            return json == null ? List.of() : TagCodec.decode(json);
-        }
+        String json = encoded();
+        return json == null ? List.of() : TagCodec.decode(json);
     }
     public void replaceAll(List<Tag> tags) {
         String json = TagCodec.encode(tags);

@@ -127,7 +127,7 @@ class TagUi(private val host: MainActivity, private val settings: SettingsStore)
         }
     }
     fun assignmentAction(packages: Set<String>): String = try {
-        if (settings.tags.any { it.packages.any(packages::contains) }) "移动到标签" else "加入标签"
+        if (settings.catalogSnapshot().anyAssigned(packages)) "移动到标签" else "加入标签"
     } catch (_: RuntimeException) { "移动/加入标签" }
     private fun find(id: String?): Tag? = if (id == null) null else settings.tags.firstOrNull { it.id == id }
     private fun orderedTags(): List<Tag> {

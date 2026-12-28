@@ -25,6 +25,7 @@ import io.github.yudigaga.lightfreeze.control.AppRepository;
 import io.github.yudigaga.lightfreeze.control.FreezerController;
 import io.github.yudigaga.lightfreeze.control.OperationResult;
 import io.github.yudigaga.lightfreeze.core.BridgeClient;
+import io.github.yudigaga.lightfreeze.core.CatalogSnapshot;
 import io.github.yudigaga.lightfreeze.core.SettingsStore;
 import io.github.yudigaga.lightfreeze.core.Protocol;
 import io.github.yudigaga.lightfreeze.core.SelfFreezePreparation;
@@ -62,8 +63,8 @@ public final class MainActivity extends AppCompatActivity {
     private final List<AppEntry> entries = new ArrayList<>();
     private List<AppEntry> visibleEntries = new ArrayList<>();
     private final Set<String> selected = new HashSet<>(), externallyRestricted = new HashSet<>(), unknownStates = new HashSet<>();
-    private Set<String> managedSnapshot = new HashSet<>();
-    private final Map<String, String> visibleTabs = new LinkedHashMap<>();
+    private Set<String> managedSnapshot = Set.of();
+    private Map<String, String> visibleTabs = Map.of();
     private final Map<String, Drawable> icons = new LinkedHashMap<>(64, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Drawable> eldest) { return size() > 64; }
     };
@@ -220,26 +221,21 @@ public final class MainActivity extends AppCompatActivity {
 
     private void applyFilter() {
         if (!catalogVisible()) return;
-        List<Tag> tags;
+        CatalogSnapshot snapshot;
         try {
-            tags = settings.getTags();
-            managedSnapshot = new HashSet<>(settings.getManagedPackages());
-            for (Tag tag : tags) managedSnapshot.addAll(tag.packages);
+            snapshot = settings.catalogSnapshot();
+            managedSnapshot = snapshot.managed;
         } catch (RuntimeException e) {
             visibleEntries = List.of();
             emptyMessage = "无法安全读取标签规则：" + error(e) + "\n当前未将损坏配置当作空配置使用。";
             presentation.catalog();
             notifyMessage("标签配置读取失败，请检查配置文件。", true); return;
         }
-        if (destination == HOME) rebuildPrimaryTabs(tags);
-        Tag selectedTag = null;
-        for (Tag tag : tags) if (tag.id.equals(selectedTabId)) selectedTag = tag;
+        if (destination == HOME) rebuildPrimaryTabs(snapshot);
         List<AppEntry> result = new ArrayList<>();
         String needle = query.trim().toLowerCase(Locale.ROOT);
         for (AppEntry app : entries) {
-            if (destination == HOME && selectedTag != null && !selectedTag.packages.contains(app.packageName)) continue;
-            if (destination == HOME && AppTabs.isBuiltin(selectedTabId) && !AppTabs.matchesBuiltin(selectedTabId,
-                    managedSnapshot.contains(app.packageName), app.frozen, available(app))) continue;
+            if (destination == HOME && !snapshot.matchesTab(selectedTabId, app.packageName, app.frozen, available(app))) continue;
             if (!AppTabs.matchesSecondary(app.systemApp, app.frozen, thirdParty, official, frozenOnly, unfrozenOnly)) continue;
             if (!needle.isEmpty() && !app.label.toLowerCase(Locale.ROOT).contains(needle)
                     && !app.packageName.toLowerCase(Locale.ROOT).contains(needle)) continue;
@@ -254,12 +250,8 @@ public final class MainActivity extends AppCompatActivity {
                 : "没有匹配的应用\n试试应用名称、完整包名或调整筛选。";
         presentation.catalog(); updateBackHandler();
     }
-    private void rebuildPrimaryTabs(List<Tag> tags) {
-        Map<String, String> titles = new LinkedHashMap<>();
-        for (String id : BUILTIN_TABS) titles.put(id, AppTabs.title(id));
-        for (Tag tag : tags) titles.put(tag.id, tag.name);
-        visibleTabs.clear(); Set<String> hidden = settings.getHiddenHomeTabs();
-        for (String id : settings.getHomeTabOrder()) if (titles.containsKey(id) && !hidden.contains(id)) visibleTabs.put(id, titles.get(id));
+    private void rebuildPrimaryTabs(CatalogSnapshot snapshot) {
+        visibleTabs = snapshot.visibleTabs;
         if (visibleTabs.isEmpty()) throw new IllegalStateException("首页至少需要一个可见标签");
         if (!visibleTabs.containsKey(selectedTabId)) { selectedTabId = visibleTabs.keySet().iterator().next(); selected.clear(); }
     }
@@ -392,7 +384,7 @@ public final class MainActivity extends AppCompatActivity {
                 if (tagsPage) tagUi.show();
                 else if (settingsPage) showSettings();
                 else if (destination == ABOUT) showAbout();
-                else { applyFilter(); updateBatchBar(); }
+                else applyFilter();
                 if (!keepProblem.isEmpty()) notifyMessage(keepProblem, true);
                 else if (completionMessage != null) notifyMessage(completionMessage, completionFailure);
             };
@@ -571,7 +563,7 @@ public final class MainActivity extends AppCompatActivity {
             Restrictions restrictions = readRestrictions(loaded);
             return () -> {
                 replaceCatalog(loaded, restrictions);
-                if (catalogVisible()) { applyFilter(); updateBatchBar(); }
+                if (catalogVisible()) applyFilter();
                 notifyMessage(result.message, !result.success);
             };
         });
@@ -605,7 +597,7 @@ public final class MainActivity extends AppCompatActivity {
         unknownStates.removeAll(touched); unknownStates.addAll(restrictions.unknown);
         selected.retainAll(packageNames(entries));
         tagUi.updateCatalog(List.copyOf(entries));
-        if (catalogVisible()) { applyFilter(); updateBatchBar(); }
+        if (catalogVisible()) applyFilter();
     }
 
     private void runTask(String working, Work work) { runTask(working, work, false); }
