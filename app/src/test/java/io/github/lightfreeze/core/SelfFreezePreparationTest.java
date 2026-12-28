@@ -4,6 +4,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SelfFreezePreparationTest {
+    @Test public void timedOutExplicitKeepRequiresAnAcknowledgementEvenAfterRecreation() {
+        long initial = SelfFreezePreparation.beginMainClaim();
+        SelfFreezePreparation.release(initial);
+        assertTrue(SelfFreezePreparation.canConfirmWithoutKeep(false, false, 0));
+        assertTrue(SelfFreezePreparation.canConfirmWithoutKeep(false, true, 4));
+        assertFalse(SelfFreezePreparation.canConfirmWithoutKeep(false, true, 8));
+        assertFalse(SelfFreezePreparation.canConfirmWithoutKeep(true, true, 4));
+        long keep = SelfFreezePreparation.beginKeepClaim();
+        long retry = SelfFreezePreparation.beginMainClaim();
+        assertFalse(SelfFreezePreparation.release(keep));
+        assertFalse(SelfFreezePreparation.canConfirmWithoutKeep(false, false, 0));
+        assertFalse(SelfFreezePreparation.canConfirmWithoutKeep(false, true, 4));
+        assertTrue(SelfFreezePreparation.release(retry));
+        assertFalse(SelfFreezePreparation.requiresKeep());
+    }
     @Test public void preparedSnapshotBlocksCredentialChangesUntilConfirmedRelease() {
         long initial = SelfFreezePreparation.beginMainClaim(); SelfFreezePreparation.release(initial);
         SelfFreezePreparation.requireEditable();

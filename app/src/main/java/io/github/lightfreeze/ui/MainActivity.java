@@ -351,6 +351,7 @@ public final class MainActivity extends AppCompatActivity {
         if (busy || isDestroyed()) return;
         catalogRefreshPending = false;
         synchronized (SettingsStore.class) {
+            if (SelfFreezePreparation.requiresKeep()) mainClaimConfirmed = false;
             if (!mainClaimConfirmed && !SelfFreezePreparation.current(mainClaimGeneration)) {
                 needsKeepConfirmation |= settings.getSelfFreeze() || SelfFreezePreparation.requiresKeep();
                 mainClaimGeneration = SettingsStore.beginMainClaim();
@@ -361,12 +362,15 @@ public final class MainActivity extends AppCompatActivity {
             String claimProblem = "";
             if (!mainClaimConfirmed) {
                 boolean confirmed = false;
-                if (actual.getBoolean("ok") && actual.getInt("protocolVersion", 0) >= 5) {
+                if (!SelfFreezePreparation.current(mainClaimGeneration)) {
+                    claimProblem = "本体准备已更新，请重新刷新并确认保持解冻。";
+                } else if (actual.getBoolean("ok") && actual.getInt("protocolVersion", 0) >= 5) {
                     Bundle input = new Bundle(); input.putInt("userId", android.os.Process.myUid() / 100000);
                     Bundle keep = BridgeClient.request(this, Protocol.KEEP_SELF_ENABLED, input, 5000);
                     confirmed = keep.getBoolean("ok");
                     if (!confirmed) claimProblem = keep.getString("message", "本体解冻状态未确认，请重试刷新");
-                } else confirmed = actual.getBoolean("ok") || !needsKeepConfirmation;
+                } else confirmed = SelfFreezePreparation.canConfirmWithoutKeep(needsKeepConfirmation,
+                        actual.getBoolean("ok"), actual.getInt("protocolVersion", 0));
                 if (confirmed) {
                     mainClaimConfirmed = settings.confirmMainEnabled(mainClaimGeneration);
                     if (!mainClaimConfirmed) claimProblem = "本体准备已更新，请重新刷新并确认保持解冻。";
@@ -538,8 +542,13 @@ public final class MainActivity extends AppCompatActivity {
                 }));
     }
     private void keepSelfEnabled() {
-        long claim = SettingsStore.beginMainClaim();
+        final long claim;
+        synchronized (SettingsStore.class) {
+            mainClaimConfirmed = false;
+            claim = mainClaimGeneration = SelfFreezePreparation.beginKeepClaim();
+        }
         runTask("正在确认保持本体解冻…", () -> {
+            SettingsStore.requirePreparation(claim);
             Bundle input = new Bundle(); input.putInt("userId", android.os.Process.myUid() / 100000);
             Bundle result = BridgeClient.request(this, Protocol.KEEP_SELF_ENABLED, input, 5000);
             if (result.getBoolean("ok")) {

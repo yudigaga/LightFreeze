@@ -10,6 +10,13 @@ public final class SelfFreezePreparation {
         requireEditable(); blocked = true; requiresKeep = true; return ++generation;
     }
     public static synchronized long beginMainClaim() { blocked = true; return ++generation; }
+    public static synchronized long beginKeepClaim() {
+        requiresKeep = true;
+        return beginMainClaim();
+    }
+    public static synchronized boolean canConfirmWithoutKeep(boolean savedFreeze, boolean responded, int protocol) {
+        return !savedFreeze && !requiresKeep && (!responded || protocol < 5);
+    }
     public static synchronized boolean release(long acknowledgedGeneration) {
         if (!current(acknowledgedGeneration)) return false;
         blocked = false; requiresKeep = false; return true;
