@@ -79,7 +79,8 @@ final class SystemStateStore {
             }
         }
         JSONArray array = root.getJSONArray("sessions");
-        if (array.length() > 500) throw new IOException("too many system sessions");
+        if (array.length() > AutomationEngine.MAX_SESSIONS)
+            throw new IOException("系统快照中的会话数超过 " + AutomationEngine.MAX_SESSIONS + " 个，已保留原文件。");
         for (int i = 0; i < array.length(); i++) {
             AutomationEngine.Session s = parseSession(array.getJSONObject(i), now);
             // A cold boot ends old writers, but cannot establish the affected app's outcome.
@@ -110,6 +111,8 @@ final class SystemStateStore {
         } catch (Exception e) { if (out != null) file.failWrite(out); throw e; }
     }
     static JSONObject snapshot(AutomationEngine engine) throws JSONException {
+        if (engine.sessions.size() > AutomationEngine.MAX_SESSIONS)
+            throw new IllegalStateException("system session limit exceeded");
         if (engine.ownedFreezes.size() > 500) throw new IllegalStateException("automatic recovery record limit exceeded");
         JSONObject root = new JSONObject().put("schema", 1).put("revision", engine.revision)
                 .put("config", policyJson(engine.policy));

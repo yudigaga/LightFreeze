@@ -150,6 +150,21 @@ public class SystemStateStorePolicyTest {
         public void schedule(AutomationEngine.Target target, long delay, Runnable task) { }
         public void cancel(AutomationEngine.Target target) { }
     }
+    @Test public void sessionCodecRejectsOverflowOnBothReadAndWriteWithoutTruncating() throws Exception {
+        AutomationEngine engine = new AutomationEngine(new RestoreHost());
+        for (int i = 0; i < 500; i++) engine.acquire(new AutomationEngine.Target("example.item" + i, 0),
+                "manual" + i, 10001 + i, "digest", 1, false);
+        JSONObject root = SystemStateStore.snapshot(engine);
+        AutomationEngine.Session extra = SystemStateStore.parseSession(root.getJSONArray("sessions").getJSONObject(0), 0);
+        extra.target = new AutomationEngine.Target("example.extra", 0);
+        root.getJSONArray("sessions").put(SystemStateStore.sessionJson(extra));
+        assertThrows(java.io.IOException.class, () -> SystemStateStore.restore(
+                new AutomationEngine(new RestoreHost()), root, 0, true));
+        assertEquals(501, root.getJSONArray("sessions").length());
+        engine.sessions.put(extra.target, extra);
+        assertThrows(IllegalStateException.class, () -> SystemStateStore.snapshot(engine));
+        assertEquals(501, engine.sessions.size());
+    }
     private JSONObject oldExplicitSessionSnapshot(int ownerMode) throws Exception {
         String oldTag = "11111111-1111-4111-8111-111111111111";
         JSONObject config = legacyPolicy().put("mode", 4).put("lockDelayMs", 0)

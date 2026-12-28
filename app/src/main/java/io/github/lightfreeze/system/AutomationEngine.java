@@ -7,6 +7,7 @@ import java.util.*;
 
 /** Confined to the system worker. Host PM calls and manual lease grants share this queue. */
 final class AutomationEngine {
+    static final int MAX_SESSIONS = 500;
     record Target(String packageName, int userId) { }
     enum Phase { ENABLING, ACTIVE, UNRESOLVED }
     static final class Session {
@@ -106,6 +107,7 @@ final class AutomationEngine {
             if (s != null) prepared.add(s);
         }
         if (prepared.isEmpty()) return 0;
+        requireSessionCapacity(prepared.size());
         for (Session s : prepared) {
             s.lease = ++revision; s.generation = revision;
             // A confirmed external enable ends an older freeze's restore ownership.
@@ -174,6 +176,7 @@ final class AutomationEngine {
         if (temporary && (!policy.managed.contains(t.packageName) || policy.modeFor(t.packageName) == 0))
             throw new IllegalStateException("target has no active automatic rule");
         if (original != 0 && original != 1) throw new IllegalArgumentException("original setting must be DEFAULT or ENABLED");
+        if (prior == null) requireSessionCapacity(1);
         if (replacingPreviousBoot) {
             Observation actual = host.observe(prior);
             if (!actual.identityMatches || actual.setting < 0 || actual.setting > 4)
@@ -385,6 +388,12 @@ final class AutomationEngine {
     }
     private void requireHealthy() {
         if (!healthy) throw new IllegalStateException(problem);
+    }
+    private void requireSessionCapacity(int additional) {
+        if (sessions.size() + additional > MAX_SESSIONS) {
+            host.diagnostic("session_limit sessions=" + sessions.size() + " additional=" + additional);
+            throw new IllegalStateException("系统会话最多 " + MAX_SESSIONS + " 个，请先完成已有操作或减少自动回冻应用。");
+        }
     }
     private static boolean validEntry(String value) {
         if (value == null) return false;
