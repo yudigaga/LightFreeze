@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -34,12 +35,15 @@ public final class FreezerController {
     private final ProtectedPackages protectedPackages;
     private final SharedPreferences coordination;
     private static final long BRIDGE_TIMEOUT = 5000;
-    private Batch batch;
-    static final class Batch {
-        Bundle status;
-        Bundle syncedReply;
+    private Batch<Bundle> batch;
+    static final class Batch<T> {
+        T status, syncedReply;
         String syncedConfig, configToken;
         FreezeBackend backend;
+        T status(Supplier<T> query) {
+            if (status == null) status = query.get();
+            return status;
+        }
         boolean needsSync(String config, boolean tokenSupported) {
             return !tokenSupported || configToken == null || configToken.isEmpty() || !config.equals(syncedConfig);
         }
@@ -93,7 +97,7 @@ public final class FreezerController {
     public List<OperationResult> changeAll(List<AppEntry> apps, boolean freeze, boolean byRule, String sourceTab) {
         worker();
         synchronized (OPERATIONS) {
-            batch = new Batch();
+            batch = new Batch<>();
             try {
                 prepareManaged(apps, freeze, byRule, sourceTab);
                 List<OperationResult> results = new ArrayList<>();
@@ -106,7 +110,7 @@ public final class FreezerController {
     public OperationResult removeFromManagement(List<AppEntry> apps) {
         worker();
         synchronized (OPERATIONS) {
-            batch = new Batch();
+            batch = new Batch<>();
             try {
                 if (apps == null || apps.isEmpty()) return failed("请选择已管理应用");
                 List<AppEntry> targets = new ArrayList<>(apps);
@@ -228,8 +232,9 @@ public final class FreezerController {
         synchronized (OPERATIONS) {
             List<String> failures = new ArrayList<>();
             int restored = 0;
+            batch = new Batch<>();
             try {
-                failures.addAll(importSystemRecovery());
+                failures.addAll(importSystemRecovery(true));
                 for (RecoveryStore.Record record : recovery.all()) {
                     try {
                         if (!record.hasRestoreBaseline()) { failures.add(record.packageName + "：外部直接启用请求待核对，不是本工具原始恢复记录"); continue; }
@@ -243,6 +248,7 @@ public final class FreezerController {
                     } catch (Exception e) { failures.add(record.packageName + "：" + message(e)); }
                 }
             } catch (Exception e) { return failed(message(e)); }
+            finally { batch = null; }
             return new OperationResult(failures.isEmpty(), "已恢复 " + restored + " 个应用" + (failures.isEmpty() ? "" : "\n" + String.join("\n", failures)));
         }
     }
@@ -279,7 +285,7 @@ public final class FreezerController {
         synchronized (OPERATIONS) {
             StringBuilder result = new StringBuilder("轻冻恢复清单\n仅针对清单中的原安装与用户。卸载模块不会自动解冻。\n");
             try {
-                for (String skipped : importSystemRecovery()) result.append("\n系统恢复项未导入：").append(skipped).append('\n');
+                for (String skipped : importSystemRecovery(false)) result.append("\n系统恢复项未导入：").append(skipped).append('\n');
             } catch (Exception e) {
                 throw new IllegalStateException("无法读取完整系统恢复清单：" + message(e), e);
             }
@@ -517,10 +523,10 @@ public final class FreezerController {
         return settings.getProtectRecents() && !status.getBoolean("recentsProtectionSupported");
     }
     private Bundle bridgeStatus() {
-        if (batch != null && batch.status != null) return batch.status;
-        Bundle status = BridgeClient.request(context, "STATUS", new Bundle(), 1500);
-        if (batch != null) batch.status = status;
-        return status;
+        return batch == null ? requestStatus() : batch.status(this::requestStatus);
+    }
+    private Bundle requestStatus() {
+        return BridgeClient.request(context, "STATUS", new Bundle(), 1500);
     }
     private Bundle syncFor(Bundle status) {
         String value = configFor(status);
@@ -567,12 +573,21 @@ public final class FreezerController {
                 .put("originalSetting", reply.getInt("originalSetting", -1));
         return SystemRecovery.verified(item, current.info.uid, current.signature, current.installedAt, actual);
     }
-    private List<String> importSystemRecovery() throws Exception {
+    static String recoveryScopeWarning(boolean ready, boolean supported) {
+        if (!ready) return "系统模块未就绪，本次仅核对本地恢复记录";
+        return supported ? null : "系统模块不支持查询自动冻结清单，本次仅核对本地恢复记录";
+    }
+    private List<String> importSystemRecovery(boolean restoring) throws Exception {
         Bundle status = bridgeStatus();
-        if (!status.getBoolean("ok") || !status.getBoolean("ready") || !status.getBoolean("autoRecoverySupported")) return List.of();
+        String warning = recoveryScopeWarning(status.getBoolean("ok") && status.getBoolean("ready"),
+                status.getBoolean("autoRecoverySupported"));
+        if (warning != null) return List.of(warning);
         Bundle input = new Bundle(); input.putInt("userId", currentUser());
         Bundle reply = BridgeClient.request(context, "GET_AUTO_RECOVERY_LIST", input, BRIDGE_TIMEOUT);
-        if (!reply.getBoolean("ok")) throw new IllegalStateException(reply.getString("message", "系统恢复记录未响应"));
+        if (!reply.getBoolean("ok")) {
+            if (restoring) throw new IllegalStateException("系统恢复清单未确认，未执行恢复：" + reply.getString("message", "系统恢复记录未响应"));
+            return List.of("系统恢复清单未确认，本次仅核对本地恢复记录");
+        }
         String json = reply.getString("records");
         if (json == null || json.length() > 512 * 1024) throw new IllegalStateException("系统恢复清单缺失或过大");
         JSONArray items = new JSONArray(json);
