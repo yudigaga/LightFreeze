@@ -599,9 +599,12 @@ final class SystemController implements AutomationEngine.Host, FrozenUrlHooks.Ga
     @Override public void diagnostic(String message) { diagnostics.accept(message); }
     @Override public long now() { return SystemClock.elapsedRealtime(); }
     @Override public AutomationEngine.Observation observe(AutomationEngine.Session s) throws Exception {
+        return observe(s, null);
+    }
+    @Override public AutomationEngine.Observation observe(AutomationEngine.Session s, WindowVisibility.Frame frame) throws Exception {
         boolean known = lockSupported, locked = false;
         try { if (known) locked = keyguard.isKeyguardLocked(); } catch (RuntimeException e) { known = false; }
-        AutomationEngine.Observation o = framework.observe(s, known, locked, engine.policy.protectMedia(), engine.policy.protectRecents());
+        AutomationEngine.Observation o = framework.observe(s, known, locked, engine.policy.protectMedia(), engine.policy.protectRecents(), frame);
         if ((engine.policy.protectMedia() && !protectionsSupported) || (engine.policy.protectRecents() && !recentsHookInstalled))
             return new AutomationEngine.Observation(o.identityMatches(), o.setting(), o.visibilityKnown(), o.visible(),
                     o.lockKnown(), o.locked(), false, false);

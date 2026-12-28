@@ -53,6 +53,7 @@ final class AutomationEngine {
     }
     interface Host {
         long now(); Observation observe(Session session) throws Exception; void freeze(Session session) throws Exception;
+        default Observation observe(Session session, WindowVisibility.Frame frame) throws Exception { return observe(session); }
         void persist(AutomationEngine engine) throws Exception;
         void schedule(Target target, long delay, Runnable runnable); void cancel(Target target);
         default boolean hasRecentTask(Session session) throws Exception { return false; }
@@ -237,9 +238,11 @@ final class AutomationEngine {
     }
     void onEvent() {
         if (!healthy) return;
-        for (Session s : new ArrayList<>(sessions.values())) {
-            if (s.phase != Phase.ACTIVE) continue;
-            evaluateSafely(s);
+        List<Session> active = new ArrayList<>();
+        for (Session s : sessions.values()) if (s.phase == Phase.ACTIVE) active.add(s);
+        WindowVisibility.Frame frame = active.size() > 1 ? new WindowVisibility.Frame(active) : null;
+        for (Session s : active) {
+            evaluateSafely(s, frame);
             if (!healthy) return;
         }
     }
@@ -256,10 +259,10 @@ final class AutomationEngine {
             // Removing one of several cards must not arm a later unrelated disappearance.
             if (host.hasRecentTask(s)) { s.cardPending = false; return; }
         } catch (Exception e) { problem = e.getClass().getSimpleName() + ": " + e.getMessage(); }
-        evaluateSafely(s);
+        evaluateSafely(s, null);
     }
-    private void evaluateSafely(Session s) {
-        try { evaluate(s); }
+    private void evaluateSafely(Session s, WindowVisibility.Frame frame) {
+        try { evaluate(s, frame); }
         catch (Exception e) {
             if (healthy) {
                 problem = e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -268,8 +271,8 @@ final class AutomationEngine {
             diagnose(s, "rule_error " + problem);
         }
     }
-    private void evaluate(Session s) throws Exception {
-        Observation o = host.observe(s);
+    private void evaluate(Session s, WindowVisibility.Frame frame) throws Exception {
+        Observation o = host.observe(s, frame);
         if (!o.identityMatches || o.setting != s.original) {
             clearTimer(s.target); sessions.remove(s.target); persist(); return;
         }
@@ -317,7 +320,7 @@ final class AutomationEngine {
         long generation = s.generation;
         host.schedule(s.target, delay, () -> {
             Session current = sessions.get(s.target);
-            if (current == s && current.generation == generation && healthy) evaluateSafely(current);
+            if (current == s && current.generation == generation && healthy) evaluateSafely(current, null);
         });
     }
     private void freeze(Session s) throws Exception {

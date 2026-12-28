@@ -33,9 +33,9 @@ final class FrameworkAccess {
     }
 
     private final Context context;
-    private final Object pm, wm, globalLock, root;
+    private final Object pm;
     private final Method getPackage, getEnabled, setEnabled, getHidden, getSuspended;
-    private final Method allWindows, isVisible, owningUid, owningPackage, visibleRequested;
+    private final WindowVisibility windows;
     private final Method currentUser, userHandleOf, clientUid, playerState;
     private final Field taskUserId;
     private final AudioManager audio;
@@ -56,7 +56,7 @@ final class FrameworkAccess {
     private String recentsProblem = "";
 
     FrameworkAccess(Context context, Object wm, ClassLoader loader, String moduleApk) throws Exception {
-        this.context = context; this.wm = wm;
+        this.context = context;
         Class<?> ipm = Class.forName("android.content.pm.IPackageManager", false, loader);
         pm = Class.forName("android.app.AppGlobals", false, loader).getDeclaredMethod("getPackageManager").invoke(null);
         getPackage = exact(ipm, "getPackageInfo", String.class, long.class, int.class);
@@ -84,8 +84,7 @@ final class FrameworkAccess {
             visible = exact(window, "isVisible"); requested = exact(window, "isVisibleRequested");
             ownerUid = exact(window, "getOwningUid"); ownerPkg = exact(window, "getOwningPackage");
         } catch (Exception e) { failure = describe(e); }
-        globalLock = lock; root = tree; allWindows = all; isVisible = visible; visibleRequested = requested;
-        owningUid = ownerUid; owningPackage = ownerPkg;
+        windows = new WindowVisibility(lock, tree, all, ownerUid, ownerPkg, visible, requested);
         visibilitySupported = failure.isEmpty(); visibilityProblem = failure;
         PackageInfo archive = context.getPackageManager().getPackageArchiveInfo(moduleApk, PackageManager.GET_SIGNING_CERTIFICATES);
         if (archive == null) throw new SecurityException("cannot read loaded module APK certificate");
@@ -149,7 +148,7 @@ final class FrameworkAccess {
     }
     @SuppressLint("MissingPermission") // Runs only as system UID; denied telephony access is caught and protection fails closed.
     AutomationEngine.Observation observe(AutomationEngine.Session s, boolean lockKnown, boolean locked,
-                                         boolean protectMedia, boolean protectRecents) throws Exception {
+                                         boolean protectMedia, boolean protectRecents, WindowVisibility.Frame frame) throws Exception {
         PackageInfo info = packageInfo(s.target); int actual = setting(s.target);
         boolean identity = info.applicationInfo.uid == s.uid && s.digest.equals(installationIdentity(info));
         if (!identity) return new AutomationEngine.Observation(false, actual, false, false, lockKnown, locked, false, false);
@@ -161,18 +160,10 @@ final class FrameworkAccess {
         UserHandle user = (UserHandle) userHandleOf.invoke(null, s.target.userId());
         if (!users.isUserUnlocked(user) || users.isQuietModeEnabled(user))
             return new AutomationEngine.Observation(true, actual, false, false, lockKnown, locked, false, false);
-        boolean[] visible = {false}; boolean visibilityKnown = visibilitySupported;
+        boolean visible = false, visibilityKnown = visibilitySupported;
         if (visibilityKnown) {
-            try {
-                synchronized (globalLock) {
-                    allWindows.invoke(root, (Consumer<Object>) window -> {
-                        try {
-                            if ((int) owningUid.invoke(window) == s.uid && s.target.packageName().equals(owningPackage.invoke(window))
-                                    && ((boolean) isVisible.invoke(window) || (boolean) visibleRequested.invoke(window))) visible[0] = true;
-                        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
-                    }, false);
-                }
-            } catch (Exception e) { visibilityKnown = false; }
+            try { visible = windows.visible(s, frame); }
+            catch (Exception e) { visibilityKnown = false; }
         }
         boolean protectionKnown = true, protectedNow = false;
         if (protectMedia) {
@@ -190,7 +181,7 @@ final class FrameworkAccess {
             try { protectedNow |= hasRecentTask(s.target); }
             catch (Exception e) { protectionKnown = false; }
         }
-        return new AutomationEngine.Observation(true, actual, visibilityKnown, visible[0], lockKnown, locked,
+        return new AutomationEngine.Observation(true, actual, visibilityKnown, visible, lockKnown, locked,
                 protectionKnown, protectedNow);
     }
     void freeze(AutomationEngine.Session s) throws Exception {
