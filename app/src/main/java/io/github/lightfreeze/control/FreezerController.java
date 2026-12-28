@@ -651,8 +651,8 @@ public final class FreezerController {
         return value;
     }
     Integer finalFreezeSetting(AppEntry app, OperationResult outcome) throws Exception {
-        Identity current = identity(app);
-        return outcome.finalSetting(current.installation(app), pm.getApplicationEnabledSetting(app.packageName));
+        int setting = pm.getApplicationEnabledSetting(app.packageName);
+        return outcome.finalSetting(identity(app).installation(app), setting);
     }
     private Identity identity(AppEntry entry) throws Exception {
         if (entry == null) throw new IllegalArgumentException("请选择应用");

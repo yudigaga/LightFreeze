@@ -76,7 +76,7 @@ public final class TargetActions {
                 boolean checkMissing = app == null || (!freeze && !result.success);
                 if (freeze && app != null) {
                     try { finalSetting = controller.finalFreezeSetting(app, result); }
-                    catch (PackageManager.NameNotFoundException e) { checkMissing = true; }
+                    catch (PackageManager.NameNotFoundException | IllegalArgumentException e) { checkMissing = true; }
                     catch (Exception e) { Log.w("LightFreeze", "冻结状态未确认 " + pkg + " " + e.getClass().getSimpleName()); }
                 }
                 if (checkMissing && confirmedUninstalled(repository, pkg)) {
