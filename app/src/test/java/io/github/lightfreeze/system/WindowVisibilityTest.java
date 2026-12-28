@@ -8,7 +8,7 @@ import static org.junit.Assert.*;
 public class WindowVisibilityTest {
     private record Window(int uid, String pkg, boolean visible, boolean requested) {
         public String owner() {
-            if (pkg == null) throw new IllegalStateException("window package unavailable");
+            if ("throw".equals(pkg)) throw new IllegalStateException("window package unavailable");
             return pkg;
         }
     }
@@ -104,10 +104,26 @@ public class WindowVisibilityTest {
     @Test public void packageLookupFailureOnlyBlocksTheAffectedUid() throws Exception {
         Host host = new Host(); AutomationEngine engine = active(host, 2);
         for (AutomationEngine.Session s : engine.sessions.values()) s.cardPending = true;
-        host.tree.windows.add(new Window(10000, null, false, false));
+        host.tree.windows.add(new Window(10000, "throw", false, false));
         engine.onEvent();
         assertEquals(Set.of(new AutomationEngine.Target("example.item1", 0)), host.written);
         assertTrue(engine.sessions.containsKey(new AutomationEngine.Target("example.item0", 0)));
+    }
+    @Test public void missingOwnerBlocksOnlyMatchingUidIncludingFreshWriteChecks() throws Exception {
+        for (String name : new String[]{null, ""}) {
+            for (int count : new int[]{1, 2}) {
+                Host host = new Host(); AutomationEngine engine = active(host, count);
+                for (AutomationEngine.Session s : engine.sessions.values()) s.cardPending = true;
+                host.tree.windows.add(new Window(10000, name, true, false));
+                engine.onEvent();
+                assertEquals(count - 1, host.written.size());
+                assertTrue(engine.sessions.containsKey(new AutomationEngine.Target("example.item0", 0)));
+                host.tree.windows.clear();
+                host.barrier = () -> host.tree.windows.add(new Window(10000, name, true, false));
+                engine.onEvent();
+                assertEquals(count - 1, host.written.size());
+            }
+        }
     }
     @Test public void visibilityReturningAtWriteBarrierBlocksFreezeAndPostWriteUsesFreshState() throws Exception {
         Host host = new Host(); AutomationEngine engine = active(host, 2);

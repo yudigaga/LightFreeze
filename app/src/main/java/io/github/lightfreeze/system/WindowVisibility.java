@@ -27,8 +27,10 @@ record WindowVisibility(Object lock, Object root, Method allWindows, Method owni
             boolean[] found = {false};
             scan(window -> {
                 try {
-                    if ((int) owningUid.invoke(window) == s.uid && s.target.packageName().equals(owningPackage.invoke(window))
-                            && shown(window)) found[0] = true;
+                    if ((int) owningUid.invoke(window) != s.uid) return;
+                    String pkg = (String) owningPackage.invoke(window);
+                    if (pkg == null || pkg.isEmpty()) throw new IllegalStateException("window package unavailable");
+                    if (s.target.packageName().equals(pkg) && shown(window)) found[0] = true;
                 } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
             });
             return found[0];
@@ -52,6 +54,7 @@ record WindowVisibility(Object lock, Object root, Method allWindows, Method owni
         Owner owner;
         try { owner = new Owner(uid, (String) owningPackage.invoke(window)); }
         catch (ReflectiveOperationException e) { frame.unknownPackages.add(uid); return; }
+        if (owner.packageName == null || owner.packageName.isEmpty()) { frame.unknownPackages.add(uid); return; }
         if (frame.owners.get(owner) == null) return;
         try { if (shown(window)) frame.owners.put(owner, true); }
         catch (ReflectiveOperationException e) { frame.owners.put(owner, null); }
